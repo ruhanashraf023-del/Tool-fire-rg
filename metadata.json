@@ -1,0 +1,6 @@
+{
+  "name": "TE Prime Gaming",
+  "description": "TE Prime Gaming - Aapka Gaming Toolbox: Apne phone ke hisaab se sensitivity, RAM/storage tuning, aur Free Fire stylish nickname banayein.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,390 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'mjulfaqquar@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidPlan(plan) {
+      return plan in ['none', 'trial_12h', 'weekly', 'monthly', 'lifetime'];
+    }
+
+    function isValidPaidPlan(plan) {
+      return plan in ['weekly', 'monthly', 'lifetime'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'isVip', 'vipPlan', 'vipUnlockedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'ffUid', 'isVip', 'vipPlan',
+          'vipUnlockedBy', 'vipCodeUsed', 'vipExpiresAt', 'socialTrialClaimed',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('ffUid' in data) || (data.ffUid is string && data.ffUid.size() <= 32)) &&
+        data.isVip is bool &&
+        isValidPlan(data.vipPlan) &&
+        data.vipUnlockedBy in ['none', 'code', 'payment', 'admin', 'social_12h'] &&
+        (!('vipCodeUsed' in data) || (data.vipCodeUsed is string && data.vipCodeUsed.size() <= 64)) &&
+        (!('vipExpiresAt' in data) || data.vipExpiresAt is timestamp) &&
+        (!('socialTrialClaimed' in data) || data.socialTrialClaimed is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVipCode(data) {
+      return data.keys().hasAll([
+          'code', 'plan', 'active', 'maxUses', 'usedCount', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'plan', 'active', 'maxUses', 'usedCount', 'note', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.code) && data.code.size() >= 3 && data.code.size() <= 64 &&
+        isValidPaidPlan(data.plan) &&
+        data.active is bool &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 100000 &&
+        data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 120)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVipRequest(data) {
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'userName', 'plan', 'amountInr', 'utrReference', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userEmail', 'userName', 'plan', 'amountInr', 'utrReference', 'ffUid', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+        isValidPaidPlan(data.plan) &&
+        data.amountInr is int && data.amountInr in [49, 99, 199] &&
+        data.utrReference is string && data.utrReference.size() >= 4 && data.utrReference.size() <= 40 &&
+        (!('ffUid' in data) || (data.ffUid is string && data.ffUid.size() <= 32)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['email', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSocialLinks(data) {
+      return data.keys().hasAll([
+          'channelName', 'channelUrl', 'instagramHandle', 'instagramUrl', 'youtubeName', 'youtubeUrl', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'channelName', 'channelUrl', 'instagramHandle', 'instagramUrl', 'youtubeName', 'youtubeUrl', 'updatedAt'
+        ]) &&
+        data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 80 &&
+        data.channelUrl is string && data.channelUrl.size() >= 8 && data.channelUrl.size() <= 240 &&
+        data.instagramHandle is string && data.instagramHandle.size() >= 1 && data.instagramHandle.size() <= 80 &&
+        data.instagramUrl is string && data.instagramUrl.size() >= 8 && data.instagramUrl.size() <= 240 &&
+        data.youtubeName is string && data.youtubeName.size() >= 1 && data.youtubeName.size() <= 80 &&
+        data.youtubeUrl is string && data.youtubeUrl.size() >= 8 && data.youtubeUrl.size() <= 240 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTournament(data) {
+      return data.keys().hasAll([
+          'title', 'mode', 'mapName', 'entryFee', 'prizePool', 'scheduleLabel',
+          'status', 'maxSlots', 'registeredCount', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'mode', 'mapName', 'entryFee', 'prizePool', 'scheduleLabel',
+          'status', 'roomId', 'roomPassword', 'maxSlots', 'registeredCount',
+          'winnerTeam', 'mvpName', 'resultSummary', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+        data.mode is string && data.mode.size() >= 2 && data.mode.size() <= 60 &&
+        data.mapName is string && data.mapName.size() >= 2 && data.mapName.size() <= 40 &&
+        data.entryFee is string && data.entryFee.size() >= 1 && data.entryFee.size() <= 40 &&
+        data.prizePool is string && data.prizePool.size() >= 1 && data.prizePool.size() <= 60 &&
+        data.scheduleLabel is string && data.scheduleLabel.size() >= 2 && data.scheduleLabel.size() <= 60 &&
+        data.status in ['open', 'live', 'completed'] &&
+        (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 32)) &&
+        (!('roomPassword' in data) || (data.roomPassword is string && data.roomPassword.size() <= 32)) &&
+        data.maxSlots is int && data.maxSlots >= 2 && data.maxSlots <= 100 &&
+        data.registeredCount is int && data.registeredCount >= 0 && data.registeredCount <= data.maxSlots &&
+        (!('winnerTeam' in data) || (data.winnerTeam is string && data.winnerTeam.size() <= 80)) &&
+        (!('mvpName' in data) || (data.mvpName is string && data.mvpName.size() <= 60)) &&
+        (!('resultSummary' in data) || (data.resultSummary is string && data.resultSummary.size() <= 240)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTournamentReg(data) {
+      return data.keys().hasAll([
+          'tournamentId', 'userId', 'teamName', 'captainName', 'ffUid', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tournamentId', 'userId', 'teamName', 'captainName', 'ffUid', 'slotNote', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.tournamentId) &&
+        isValidId(data.userId) &&
+        data.teamName is string && data.teamName.size() >= 2 && data.teamName.size() <= 60 &&
+        data.captainName is string && data.captainName.size() >= 2 && data.captainName.size() <= 60 &&
+        data.ffUid is string && data.ffUid.size() >= 4 && data.ffUid.size() <= 24 &&
+        (!('slotNote' in data) || (data.slotNote is string && data.slotNote.size() <= 120)) &&
+        data.status in ['registered', 'checked_in', 'winner'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles & VIP Status
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().email == request.auth.token.email &&
+            incoming().isVip == false &&
+            incoming().vipPlan == 'none' &&
+            incoming().vipUnlockedBy == 'none'
+          )
+        );
+
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'ffUid', 'updatedAt'])
+          ) ||
+          (
+            // 12-hour free VIP unlock after following Channel + Instagram + subscribing YouTube
+            isOwner(userId) &&
+            existing().isVip == false &&
+            (!('socialTrialClaimed' in existing()) || existing().socialTrialClaimed == false) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isVip', 'vipPlan', 'vipUnlockedBy', 'vipExpiresAt', 'socialTrialClaimed', 'updatedAt'
+            ]) &&
+            incoming().isVip == true &&
+            incoming().vipPlan == 'trial_12h' &&
+            incoming().vipUnlockedBy == 'social_12h' &&
+            incoming().socialTrialClaimed == true &&
+            ('vipExpiresAt' in incoming()) &&
+            incoming().vipExpiresAt is timestamp &&
+            incoming().vipExpiresAt > request.time &&
+            incoming().vipExpiresAt <= request.time + duration.value(12, 'h') + duration.value(15, 'm')
+          ) ||
+          (
+            // Atomic VIP code redemption verified via getAfter on /vip_codes/{codeId}
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isVip', 'vipPlan', 'vipUnlockedBy', 'vipCodeUsed', 'updatedAt'
+            ]) &&
+            incoming().isVip == true &&
+            incoming().vipUnlockedBy == 'code' &&
+            ('vipCodeUsed' in incoming()) &&
+            isValidId(incoming().vipCodeUsed) &&
+            exists(/databases/$(database)/documents/vip_codes/$(incoming().vipCodeUsed)) &&
+            get(/databases/$(database)/documents/vip_codes/$(incoming().vipCodeUsed)).data.active == true &&
+            incoming().vipPlan == get(/databases/$(database)/documents/vip_codes/$(incoming().vipCodeUsed)).data.plan &&
+            getAfter(/databases/$(database)/documents/vip_codes/$(incoming().vipCodeUsed)).data.usedCount ==
+              get(/databases/$(database)/documents/vip_codes/$(incoming().vipCodeUsed)).data.usedCount + 1
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. VIP Redeem Codes
+    match /vip_codes/{codeId} {
+      allow get: if isValidId(codeId) && isVerifiedUser();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(codeId) &&
+        isAdmin() &&
+        isValidVipCode(incoming()) &&
+        incoming().code == codeId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(codeId) &&
+        isValidVipCode(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isVerifiedUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']) &&
+            existing().active == true &&
+            existing().usedCount < existing().maxUses &&
+            incoming().usedCount == existing().usedCount + 1
+          )
+        );
+
+      allow delete: if isValidId(codeId) && isAdmin();
+    }
+
+    // 3. VIP Payment Requests
+    match /vip_requests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(requestId) &&
+        isVerifiedUser() &&
+        isValidVipRequest(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().userEmail == request.auth.token.email &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId) &&
+        isAdmin() &&
+        isValidVipRequest(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().userEmail == existing().userEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // 4. Admin Markers
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(adminUid) && isAdmin() && isValidAdminMarker(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // 5. Admin-Configured Social Links for 12-Hour VIP Trial
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create, update: if isValidId(settingId) &&
+        isAdmin() &&
+        isValidSocialLinks(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // 6. Tournaments, Custom Rooms & Result Updates
+    match /tournaments/{tournamentId} {
+      allow get: if isValidId(tournamentId);
+      allow list: if resource.data.status in ['open', 'live', 'completed'];
+
+      allow create: if isValidId(tournamentId) &&
+        isAdmin() &&
+        isValidTournament(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().registeredCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(tournamentId) &&
+        isValidTournament(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isVerifiedUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['registeredCount', 'updatedAt']) &&
+            existing().status == 'open' &&
+            existing().registeredCount < existing().maxSlots &&
+            incoming().registeredCount == existing().registeredCount + 1
+          )
+        );
+
+      allow delete: if isValidId(tournamentId) && isAdmin();
+    }
+
+    // 7. Tournament Registrations (Atomic Slot Increment)
+    match /tournament_registrations/{regId} {
+      allow get: if isValidId(regId) && (
+        isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(regId) &&
+        isVerifiedUser() &&
+        isValidTournamentReg(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'registered' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)) &&
+        get(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)).data.status == 'open' &&
+        getAfter(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)).data.registeredCount ==
+          get(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)).data.registeredCount + 1;
+
+      allow update: if isValidId(regId) &&
+        isAdmin() &&
+        isValidTournamentReg(incoming()) &&
+        incoming().tournamentId == existing().tournamentId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(regId) && isAdmin();
+    }
+  }
+}
